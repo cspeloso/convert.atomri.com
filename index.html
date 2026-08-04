@@ -184,6 +184,12 @@
   }
   input[type="number"]::-webkit-inner-spin-button{ opacity:1; }
   .dimensions-field{ flex-basis:100%; }
+  .field-label-row{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+  }
   .dimensions-row{
     display:flex;
     align-items:center;
@@ -203,6 +209,7 @@
     user-select:none;
   }
   .aspect-lock input{ accent-color:var(--purple); }
+  .preset-toggle{ margin-left:0; }
   .quality-field{ flex:1; min-width:180px; }
   .format-note{ flex:1; min-width:180px; justify-content:flex-end; }
   .quality-row{
@@ -397,6 +404,31 @@ const FORMAT_OPTIONS = [
   {value:'image/png', label:'PNG'},
 ];
 
+const WIDTH_PRESETS = [320, 640, 768, 1024, 1280, 1920, 2048, 2560, 3840];
+const RESIZE_PREFS_KEY = 'convert-resize-preferences';
+
+function getResizePreferences(){
+  try {
+    const saved = JSON.parse(localStorage.getItem(RESIZE_PREFS_KEY));
+    return {
+      usePresets: saved?.usePresets === true,
+      presetWidth: saved?.presetWidth === 'original' || WIDTH_PRESETS.includes(Number(saved?.presetWidth))
+        ? saved.presetWidth
+        : 'original',
+    };
+  } catch(error) {
+    return {usePresets:false, presetWidth:'original'};
+  }
+}
+
+function saveResizePreferences(usePresets, presetWidth){
+  try {
+    localStorage.setItem(RESIZE_PREFS_KEY, JSON.stringify({usePresets, presetWidth}));
+  } catch(error) {
+    // Conversion still works when storage is blocked or unavailable.
+  }
+}
+
 dropzone.addEventListener('click', () => fileInput.click());
 dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
 dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
@@ -418,14 +450,22 @@ function addItem(file){
     const img = new Image();
     img.onload = () => {
       const defaultFormat = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+      const resizePreferences = getResizePreferences();
+      const preferredWidth = resizePreferences.presetWidth === 'original'
+        ? img.naturalWidth
+        : Number(resizePreferences.presetWidth);
       const record = {
         id, file, img,
         originalSize: file.size,
         format: defaultFormat,
         quality: 0.8,
-        width: img.naturalWidth,
-        height: img.naturalHeight,
+        width: resizePreferences.usePresets ? preferredWidth : img.naturalWidth,
+        height: resizePreferences.usePresets
+          ? Math.max(1, Math.round(preferredWidth * img.naturalHeight / img.naturalWidth))
+          : img.naturalHeight,
         aspectLocked: true,
+        usePresets: resizePreferences.usePresets,
+        presetWidth: resizePreferences.presetWidth,
         outputBlob: null,
         outputSize: null,
       };
@@ -452,6 +492,12 @@ function renderItem(record){
   const formatOptions = FORMAT_OPTIONS.map(o =>
     `<option value="${o.value}" ${o.value===record.format?'selected':''}>${o.label}</option>`
   ).join('');
+  const widthPresetOptions = [
+    `<option value="original" ${record.presetWidth === 'original' ? 'selected' : ''}>Original width (${record.img.naturalWidth}px)</option>`,
+    ...WIDTH_PRESETS.map(width =>
+      `<option value="${width}" ${Number(record.presetWidth) === width ? 'selected' : ''}>${width}px wide</option>`
+    ),
+  ].join('');
 
   el.innerHTML = `
     <div class="item-head">
@@ -465,15 +511,27 @@ function renderItem(record){
 
     <div class="controls-row">
       <div class="field dimensions-field">
-        <label>Output dimensions</label>
+        <div class="field-label-row">
+          <label>Output dimensions</label>
+          <label class="aspect-lock preset-toggle" data-role="preset-toggle">
+            <input type="checkbox" ${record.usePresets ? 'checked' : ''} data-action="preset-mode">
+            Use width presets
+          </label>
+        </div>
         <div class="dimensions-row">
-          <input type="number" min="1" max="16384" step="1" value="${record.width}" aria-label="Output width" data-action="width">
-          <span class="dimension-separator">×</span>
-          <input type="number" min="1" max="16384" step="1" value="${record.height}" aria-label="Output height" data-action="height">
-          <span class="dimension-unit">px</span>
+          <div class="dimensions-row" data-role="manual-dimensions" ${record.usePresets ? 'style="display:none;"' : ''}>
+            <input type="number" min="1" max="16384" step="1" value="${record.width}" aria-label="Output width" data-action="width">
+            <span class="dimension-separator">×</span>
+            <input type="number" min="1" max="16384" step="1" value="${record.height}" aria-label="Output height" data-action="height">
+            <span class="dimension-unit">px</span>
+          </div>
+          <div class="dimensions-row" data-role="preset-dimensions" ${record.usePresets ? '' : 'style="display:none;"'}>
+            <select aria-label="Preset output width" data-action="preset-width">${widthPresetOptions}</select>
+            <span class="dimension-unit" data-role="preset-size">→ ${record.width}×${record.height}px</span>
+          </div>
           <label class="aspect-lock">
             <input type="checkbox" checked data-action="aspect-lock">
-            Lock aspect ratio
+            Preserve aspect ratio
           </label>
         </div>
       </div>
@@ -549,8 +607,43 @@ function renderItem(record){
   };
   el.querySelector('[data-action="width"]').addEventListener('input', e => scheduleResize('width', e.target.value));
   el.querySelector('[data-action="height"]').addEventListener('input', e => scheduleResize('height', e.target.value));
+  const updateResizeMode = () => {
+    el.querySelector('[data-role="manual-dimensions"]').style.display = record.usePresets ? 'none' : 'flex';
+    el.querySelector('[data-role="preset-dimensions"]').style.display = record.usePresets ? 'flex' : 'none';
+    el.querySelector('[data-role="preset-toggle"]').style.display = record.aspectLocked ? 'flex' : 'none';
+  };
+  const applyPresetWidth = () => {
+    const selectedWidth = record.presetWidth === 'original'
+      ? record.img.naturalWidth
+      : Number(record.presetWidth);
+    record.width = selectedWidth;
+    record.height = Math.max(1, Math.round(selectedWidth * record.img.naturalHeight / record.img.naturalWidth));
+    el.querySelector('[data-action="width"]').value = record.width;
+    el.querySelector('[data-action="height"]').value = record.height;
+    el.querySelector('[data-role="preset-size"]').textContent = `→ ${record.width}×${record.height}px`;
+    markPending(record.id);
+    clearTimeout(record._debounce);
+    record._debounce = setTimeout(() => convertItem(record.id), 200);
+  };
+  el.querySelector('[data-action="preset-mode"]').addEventListener('change', e => {
+    record.usePresets = e.target.checked;
+    updateResizeMode();
+    saveResizePreferences(record.usePresets, record.presetWidth);
+    if(record.usePresets) applyPresetWidth();
+  });
+  el.querySelector('[data-action="preset-width"]').addEventListener('change', e => {
+    record.presetWidth = e.target.value === 'original' ? 'original' : Number(e.target.value);
+    saveResizePreferences(record.usePresets, record.presetWidth);
+    applyPresetWidth();
+  });
   el.querySelector('[data-action="aspect-lock"]').addEventListener('change', e => {
     record.aspectLocked = e.target.checked;
+    if(!record.aspectLocked){
+      record.usePresets = false;
+      el.querySelector('[data-action="preset-mode"]').checked = false;
+      saveResizePreferences(false, record.presetWidth);
+    }
+    updateResizeMode();
   });
   el.querySelector('[data-action="download"]').addEventListener('click', () => downloadItem(record.id));
 }
