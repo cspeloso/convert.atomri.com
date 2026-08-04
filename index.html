@@ -184,12 +184,6 @@
   }
   input[type="number"]::-webkit-inner-spin-button{ opacity:1; }
   .dimensions-field{ flex-basis:100%; }
-  .field-label-row{
-    display:flex;
-    align-items:center;
-    justify-content:space-between;
-    gap:12px;
-  }
   .dimensions-row{
     display:flex;
     align-items:center;
@@ -209,7 +203,6 @@
     user-select:none;
   }
   .aspect-lock input{ accent-color:var(--purple); }
-  .preset-toggle{ margin-left:0; }
   .quality-field{ flex:1; min-width:180px; }
   .format-note{ flex:1; min-width:180px; justify-content:flex-end; }
   .quality-row{
@@ -511,13 +504,7 @@ function renderItem(record){
 
     <div class="controls-row">
       <div class="field dimensions-field">
-        <div class="field-label-row">
-          <label>Output dimensions</label>
-          <label class="aspect-lock preset-toggle" data-role="preset-toggle">
-            <input type="checkbox" ${record.usePresets ? 'checked' : ''} data-action="preset-mode">
-            Use width presets
-          </label>
-        </div>
+        <label>Output dimensions</label>
         <div class="dimensions-row">
           <div class="dimensions-row" data-role="manual-dimensions" ${record.usePresets ? 'style="display:none;"' : ''}>
             <input type="number" min="1" max="16384" step="1" value="${record.width}" aria-label="Output width" data-action="width">
@@ -532,6 +519,10 @@ function renderItem(record){
           <label class="aspect-lock">
             <input type="checkbox" checked data-action="aspect-lock">
             Preserve aspect ratio
+          </label>
+          <label class="aspect-lock" data-role="preset-toggle">
+            <input type="checkbox" ${record.usePresets ? 'checked' : ''} data-action="preset-mode">
+            Use width presets
           </label>
         </div>
       </div>
