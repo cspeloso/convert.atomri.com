@@ -675,6 +675,40 @@ function markPending(id){
   el.querySelector('[data-role="grow-hint"]').classList.remove('show');
 }
 
+function drawHighQualityResize(img, destinationCanvas){
+  const targetWidth = destinationCanvas.width;
+  const targetHeight = destinationCanvas.height;
+  let source = img;
+  let sourceWidth = img.naturalWidth;
+  let sourceHeight = img.naturalHeight;
+
+  // Large one-pass Canvas reductions can alias fine details. Reduce by roughly
+  // half per pass, then perform one final draw at the exact requested size.
+  while(sourceWidth > targetWidth * 2 || sourceHeight > targetHeight * 2){
+    const nextWidth = Math.max(targetWidth, Math.round(sourceWidth / 2));
+    const nextHeight = Math.max(targetHeight, Math.round(sourceHeight / 2));
+    const stepCanvas = document.createElement('canvas');
+    stepCanvas.width = nextWidth;
+    stepCanvas.height = nextHeight;
+    const stepContext = stepCanvas.getContext('2d');
+    stepContext.imageSmoothingEnabled = true;
+    stepContext.imageSmoothingQuality = 'high';
+    stepContext.drawImage(source, 0, 0, sourceWidth, sourceHeight, 0, 0, nextWidth, nextHeight);
+    source = stepCanvas;
+    sourceWidth = nextWidth;
+    sourceHeight = nextHeight;
+  }
+
+  const destinationContext = destinationCanvas.getContext('2d');
+  destinationContext.imageSmoothingEnabled = true;
+  destinationContext.imageSmoothingQuality = 'high';
+  destinationContext.drawImage(
+    source,
+    0, 0, sourceWidth, sourceHeight,
+    0, 0, targetWidth, targetHeight
+  );
+}
+
 async function convertItem(id){
   const record = items.find(r => r.id === id);
   if(!record) return;
@@ -691,9 +725,7 @@ async function convertItem(id){
     ctx.fillStyle = '#fff';
     ctx.fillRect(0,0,canvas.width,canvas.height);
   }
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(record.img, 0, 0, canvas.width, canvas.height);
+  drawHighQualityResize(record.img, canvas);
 
   try {
     let blob;
