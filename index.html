@@ -344,12 +344,33 @@
     display:none;
     padding:16px 24px;
     border-top:1px solid var(--line);
-    justify-content:space-between;
-    align-items:center;
-    gap:12px;
-    flex-wrap:wrap;
+    flex-direction:column;
+    align-items:stretch;
+    gap:14px;
   }
   .bulk-bar.show{ display:flex; }
+  .bulk-heading{
+    display:flex;
+    justify-content:space-between;
+    align-items:baseline;
+    gap:12px;
+  }
+  .bulk-heading strong{
+    font-family:var(--display);
+    font-size:14px;
+  }
+  .bulk-controls{
+    display:flex;
+    align-items:flex-end;
+    gap:14px;
+    flex-wrap:wrap;
+  }
+  .bulk-quality{ flex:1; min-width:180px; }
+  .bulk-actions{
+    display:flex;
+    gap:8px;
+    margin-left:auto;
+  }
   .bulk-total{
     font-family:var(--mono);
     font-size:12px;
@@ -387,21 +408,79 @@
     <div class="queue" id="queue"></div>
 
     <div class="bulk-bar" id="bulkBar">
-      <div class="bulk-total" id="bulkTotal"></div>
-      <button class="btn" id="downloadAllBtn">Download all</button>
+      <div class="bulk-heading">
+        <strong>Convert all</strong>
+        <div class="bulk-total" id="bulkTotal"></div>
+      </div>
+      <div class="bulk-controls">
+        <div class="field">
+          <label for="bulkFormat">Output format</label>
+          <select id="bulkFormat">
+            <option value="image/jpeg">JPEG</option>
+            <option value="image/webp" selected>WebP</option>
+            <option value="image/png">PNG</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="bulkWidth">Width</label>
+          <select id="bulkWidth">
+            <option value="original">Original width</option>
+            <option value="320">320px</option>
+            <option value="640">640px</option>
+            <option value="768">768px</option>
+            <option value="1024">1024px</option>
+            <option value="1280" selected>1280px</option>
+            <option value="1920">1920px</option>
+            <option value="2048">2048px</option>
+            <option value="2560">2560px</option>
+            <option value="3840">3840px</option>
+          </select>
+        </div>
+        <div class="field bulk-quality" id="bulkQualityField">
+          <label>Quality</label>
+          <div class="quality-row">
+            <input type="range" id="bulkQuality" min="1" max="95" value="80">
+            <span class="quality-val" id="bulkQualityVal">80%</span>
+          </div>
+        </div>
+        <div class="bulk-actions">
+          <button class="btn" id="convertAllBtn">Convert all</button>
+          <button class="btn btn-secondary" id="downloadAllBtn">Download all</button>
+        </div>
+      </div>
     </div>
   </div>
 
   <footer>Runs entirely client-side via Canvas and WebAssembly. Closing this tab clears everything.</footer>
 </div>
 
-<script type="module" src="./assets/webp-encoder.js"></script>
 <script>
+// ES modules and WebAssembly cannot be loaded from a file:// page. Use the
+// bundled encoder over HTTP(S), with the browser's native WebP encoder as a
+// fallback for direct local previews or if the module fails to load.
+const webpEncoderModuleReady = location.protocol === 'file:'
+  ? Promise.resolve(false)
+  : import('./assets/webp-encoder.js')
+      .then(async () => {
+        await window.webpEncoderReady;
+        return typeof window.encodeWebp === 'function';
+      })
+      .catch(error => {
+        console.warn('Bundled WebP encoder unavailable; using the browser encoder.', error);
+        return false;
+      });
+
 const dropzone = document.getElementById('dropzone');
 const fileInput = document.getElementById('fileInput');
 const queue = document.getElementById('queue');
 const bulkBar = document.getElementById('bulkBar');
 const bulkTotal = document.getElementById('bulkTotal');
+const bulkFormat = document.getElementById('bulkFormat');
+const bulkWidth = document.getElementById('bulkWidth');
+const bulkQualityField = document.getElementById('bulkQualityField');
+const bulkQuality = document.getElementById('bulkQuality');
+const bulkQualityVal = document.getElementById('bulkQualityVal');
+const convertAllBtn = document.getElementById('convertAllBtn');
 const downloadAllBtn = document.getElementById('downloadAllBtn');
 
 let items = []; // {id, file, img, originalSize, format, quality, width, height, outputBlob, outputSize}
@@ -679,10 +758,16 @@ function updateQualityVisibility(record){
 function markPending(id){
   const el = document.getElementById(id);
   if(!el) return;
+  const record = items.find(r => r.id === id);
+  if(record){
+    record.outputBlob = null;
+    record.outputSize = null;
+  }
   el.querySelector('[data-role="new-size"]').textContent = 'Converting…';
   el.querySelector('[data-action="download"]').disabled = true;
   el.querySelector('[data-role="savings"]').textContent = '';
   el.querySelector('[data-role="grow-hint"]').classList.remove('show');
+  updateBulkBar();
 }
 
 function drawHighQualityResize(img, destinationCanvas){
@@ -740,9 +825,13 @@ async function convertItem(id){
   try {
     let blob;
     if(record.format === 'image/webp'){
-      await window.webpEncoderReady;
-      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      blob = await window.encodeWebp(imageData, record.quality);
+      const bundledEncoderAvailable = await webpEncoderModuleReady;
+      if(bundledEncoderAvailable){
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        blob = await window.encodeWebp(imageData, record.quality);
+      } else {
+        blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', record.quality));
+      }
     } else {
       const qualityArg = record.format === 'image/png' ? undefined : record.quality;
       blob = await new Promise(resolve => canvas.toBlob(resolve, record.format, qualityArg));
@@ -840,9 +929,68 @@ function updateBulkBar(){
   bulkBar.classList.add('show');
   const origTotal = items.reduce((s,r) => s + r.originalSize, 0);
   const newTotal = ready.reduce((s,r) => s + r.outputSize, 0);
-  bulkTotal.innerHTML = `${items.length} files · ${fmtBytes(origTotal)} → <b>${fmtBytes(newTotal)}</b>`;
+  bulkTotal.innerHTML = ready.length === items.length
+    ? `${items.length} files · ${fmtBytes(origTotal)} → <b>${fmtBytes(newTotal)}</b>`
+    : `${ready.length} of ${items.length} ready`;
   downloadAllBtn.disabled = ready.length !== items.length;
 }
+
+function syncItemControls(record){
+  const el = document.getElementById(record.id);
+  if(!el) return;
+
+  el.querySelector('[data-action="format"]').value = record.format;
+  el.querySelector('[data-action="quality"]').value = Math.round(record.quality * 100);
+  el.querySelector('[data-role="quality-val"]').textContent = `${Math.round(record.quality * 100)}%`;
+  el.querySelector('[data-action="width"]').value = record.width;
+  el.querySelector('[data-action="height"]').value = record.height;
+  el.querySelector('[data-action="aspect-lock"]').checked = true;
+  el.querySelector('[data-action="preset-mode"]').checked = true;
+  el.querySelector('[data-action="preset-width"]').value = String(record.presetWidth);
+  el.querySelector('[data-role="manual-dimensions"]').style.display = 'none';
+  el.querySelector('[data-role="preset-dimensions"]').style.display = 'flex';
+  el.querySelector('[data-role="preset-toggle"]').style.display = 'flex';
+  el.querySelector('[data-role="preset-size"]').textContent = `→ ${record.width}×${record.height}px`;
+  updateQualityVisibility(record);
+}
+
+bulkQuality.addEventListener('input', () => {
+  bulkQualityVal.textContent = `${bulkQuality.value}%`;
+});
+
+bulkFormat.addEventListener('change', () => {
+  bulkQualityField.style.display = bulkFormat.value === 'image/png' ? 'none' : 'flex';
+});
+
+convertAllBtn.addEventListener('click', async () => {
+  if(!items.length) return;
+
+  convertAllBtn.disabled = true;
+  convertAllBtn.textContent = 'Converting…';
+  downloadAllBtn.disabled = true;
+
+  const selectedWidth = bulkWidth.value === 'original' ? 'original' : Number(bulkWidth.value);
+  const quality = Number(bulkQuality.value) / 100;
+  saveResizePreferences(true, selectedWidth);
+
+  try {
+    for(const record of items){
+      record.format = bulkFormat.value;
+      record.quality = quality;
+      record.aspectLocked = true;
+      record.usePresets = true;
+      record.presetWidth = selectedWidth;
+      record.width = selectedWidth === 'original' ? record.img.naturalWidth : selectedWidth;
+      record.height = Math.max(1, Math.round(record.width * record.img.naturalHeight / record.img.naturalWidth));
+      syncItemControls(record);
+      await convertItem(record.id);
+    }
+  } finally {
+    convertAllBtn.disabled = false;
+    convertAllBtn.textContent = 'Convert all';
+    updateBulkBar();
+  }
+});
 
 downloadAllBtn.addEventListener('click', async () => {
   for(const record of items){
